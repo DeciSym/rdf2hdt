@@ -79,7 +79,12 @@ pub fn build_hdt<P: AsRef<Path>, Q: AsRef<Path>>(inputs: &[P], dest: Q) -> Resul
             concat_nt(inputs, tmp.reopen()?)?;
             (tmp.path().to_path_buf(), Some(tmp))
         };
-        hdt::Hdt::read_nt(&nt_path)?
+        // `hdt` reports malformed N-Triples as `InvalidData`: surface that as a
+        // parse error, as for every other input syntax, not as an I/O failure.
+        hdt::Hdt::read_nt(&nt_path).map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidData => Error::Parse(Box::new(e)),
+            _ => Error::Io(e),
+        })?
     } else {
         convert_to_hdt(inputs)?
     };
@@ -193,6 +198,21 @@ mod tests {
 
         let reader = std::io::BufReader::new(std::fs::File::open(&out)?);
         hdt::Hdt::read(reader)?;
+        Ok(())
+    }
+
+    /// Malformed N-Triples on the all-`.nt` path (handled by `hdt`'s reader) must
+    /// be reported as a parse error, like any other syntax, and not panic.
+    #[test]
+    fn malformed_nt_is_a_parse_error() -> Result<(), Error> {
+        let tmp = tempfile::tempdir()?;
+        let bad = tmp.path().join("bad.nt");
+        // Subject and predicate but no object before the `.`.
+        std::fs::write(&bad, "<http://ex/s> <http://ex/p> .\n")?;
+        let out = tmp.path().join("bad.hdt");
+        let err = build_hdt(&[&bad], &out).expect_err("expected a parse error");
+        assert!(matches!(err, Error::Parse(_)), "got {err:?}");
+        assert!(!out.exists(), "no output should be written on failure");
         Ok(())
     }
 

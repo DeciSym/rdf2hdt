@@ -16,11 +16,11 @@ harness = false
 
 [dependencies]
 bzip2 = "0.6"
-clap = { version = "4.5", features = ["derive","cargo"] }
+clap = { version = "4.6", features = ["derive","cargo"] }
 clap-verbosity-flag = "3.0"
 env_logger = "0.11"
 flate2 = "1"
-hdt = { version = "0.7.3", default-features = false, features = ["nt"]}
+hdt = { version = "0.8.0", default-features = false, features = ["nt"]}
 log = "0.4"
 oxrdf = "0.3"
 oxrdfio = "0.2"
@@ -28,6 +28,6 @@ tempfile = "3.27"
 url = "2.5"
 
 [dev-dependencies]
-criterion = "0.5"
-pprof = { version = "0.15", features = ["protobuf", "protobuf-codec", "criterion"] }
-walkdir = "2.5"
+criterion = "0.8"
+pprof = { version = "0.15", features = ["protobuf", "protobuf-codec"] }
+walkdir = "3.1"

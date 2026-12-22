@@ -14,10 +14,10 @@
 //! fetch via `make init`). Point `RDF2HDT_BENCH_INPUT` at a smaller `.nq`/`.ttl`
 //! file for a quick A/B; the benchmark is skipped if the input is absent.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main, profiler::Profiler};
 use oxrdf::TripleRef;
 use oxrdfio::{RdfFormat, RdfParser, RdfSerializer};
-use pprof::criterion::{Output, PProfProfiler};
+use pprof::{ProfilerGuard, protos::Message};
 use rdf2hdt::builder::build_hdt;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
@@ -25,6 +25,36 @@ use std::time::Duration;
 use tempfile::tempdir;
 
 const IO_BUF: usize = 1 << 20;
+
+/// Samples with pprof while criterion profiles a benchmark (`cargo bench --
+/// --profile-time <secs>`) and writes `profile.pb` into the benchmark's
+/// criterion directory. pprof's own `criterion` feature only supports
+/// criterion 0.5, so this is the same hook against the current `Profiler` trait.
+struct PProfProfiler {
+    frequency: i32,
+    active: Option<ProfilerGuard<'static>>,
+}
+
+impl Profiler for PProfProfiler {
+    fn start_profiling(&mut self, _benchmark_id: &str, _benchmark_dir: &Path) {
+        self.active = Some(ProfilerGuard::new(self.frequency).expect("start pprof sampling"));
+    }
+
+    fn stop_profiling(&mut self, _benchmark_id: &str, benchmark_dir: &Path) {
+        let Some(guard) = self.active.take() else {
+            return;
+        };
+        let profile = guard
+            .report()
+            .build()
+            .expect("build pprof report")
+            .pprof()
+            .expect("convert report to pprof format");
+        std::fs::create_dir_all(benchmark_dir).expect("create benchmark directory");
+        let bytes = profile.write_to_bytes().expect("encode pprof protobuf");
+        std::fs::write(benchmark_dir.join("profile.pb"), bytes).expect("write profile.pb");
+    }
+}
 
 fn format_for(source: &Path) -> RdfFormat {
     source
@@ -108,7 +138,7 @@ fn generate(c: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default()
-        .with_profiler(PProfProfiler::new(100, Output::Protobuf))
+        .with_profiler(PProfProfiler { frequency: 100, active: None })
         .warm_up_time(Duration::from_millis(1));
     targets = generate
 }
