@@ -28,8 +28,11 @@
 //! ```
 //! This will take `data.ttl`, convert to NTriple, and generate and save the HDT output to `result.hdt`.
 
+mod builder;
+mod rdf_reader;
+
+use builder::build_hdt;
 use clap::{CommandFactory, Parser, Subcommand};
-use rdf2hdt::builder::build_hdt;
 use std::process::ExitCode;
 
 /// Command-line interface for rdf2hdt Converter
@@ -48,6 +51,8 @@ struct Cli {
 /// Supported Commands
 ///
 /// Contains the available commands for the rdf2hdt converter.
+// These doc comments double as clap's `--help` text, so URLs stay bare there.
+#[allow(rustdoc::bare_urls)]
 #[derive(Subcommand)]
 enum Commands {
     /// Convert RDF to HDT.

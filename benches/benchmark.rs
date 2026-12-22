@@ -14,11 +14,22 @@
 //! fetch via `make init`). Point `RDF2HDT_BENCH_INPUT` at a smaller `.nq`/`.ttl`
 //! file for a quick A/B; the benchmark is skipped if the input is absent.
 
+// rdf2hdt is a binary-only crate, so the conversion code is compiled into the
+// benchmark directly and runs in-process, where pprof can sample it. Cargo
+// builds benches with `--cfg test` but no test harness, so the modules' test
+// helpers come along unused; the binary target still lints them normally.
+#[allow(dead_code, unused_imports)]
+#[path = "../src/builder.rs"]
+mod builder;
+#[allow(dead_code, unused_imports)]
+#[path = "../src/rdf_reader.rs"]
+mod rdf_reader;
+
+use builder::build_hdt;
 use criterion::{Criterion, criterion_group, criterion_main, profiler::Profiler};
 use oxrdf::TripleRef;
 use oxrdfio::{RdfFormat, RdfParser, RdfSerializer};
 use pprof::{ProfilerGuard, protos::Message};
-use rdf2hdt::builder::build_hdt;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -67,7 +78,7 @@ fn format_for(source: &Path) -> RdfFormat {
 /// Baseline: the pre-change conversion path. Parse `source` with oxrdfio,
 /// serialize every triple to an intermediate N-Triples temp file, then build the
 /// HDT with `hdt`'s parallel N-Triples reader and write it out. Kept here (not in
-/// the library) purely as the "before" reference for the A/B above.
+/// the tool) purely as the "before" reference for the A/B above.
 fn build_via_nt_tempfile(source: &Path, out_hdt: &Path) {
     let tmp = tempfile::Builder::new().suffix(".nt").tempfile().unwrap();
     {

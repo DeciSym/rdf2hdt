@@ -1,11 +1,10 @@
 [![Latest Version](https://img.shields.io/crates/v/rdf2hdt.svg)](https://crates.io/crates/rdf2hdt)
 [![Lint](https://github.com/DeciSym/rdf2hdt/actions/workflows/format_check.yml/badge.svg)](https://github.com/DeciSym/rdf2hdt/actions/workflows/format_check.yml)
 [![Build](https://github.com/DeciSym/rdf2hdt/actions/workflows/test_build.yml/badge.svg)](https://github.com/DeciSym/rdf2hdt/actions/workflows/test_build.yml)
-[![Documentation](https://docs.rs/rdf2hdt/badge.svg)](https://docs.rs/rdf2hdt/)
 
 
 # rdf2hdt
-Library for converting RDF data to HDT
+Command-line tool for converting RDF data to HDT
 
 This is a Rust-based tool that converts RDF data into HDT format. It uses the `oxrdfio` crate for RDF parsing and conversion, 
 and then generates and saves the data as HDT. Implementation is based on the [HDT specification](https://www.w3.org/submissions/2011/SUBM-HDT-20110330) 
@@ -55,18 +54,11 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-## Using the build_hdt library
+## Building HDT from Rust
 
-HDT files can be generated directly in Rust.
-
-```rust
-use rdf2hdt::build_hdt;
-
-let hdt = build_hdt(
-    &["tests/resources/apple.ttl"],
-    "output.hdt",
-)?;
-```
+As of 0.4.0, `rdf2hdt` is a command-line tool only; the `build_hdt` library API has been removed.
+To build HDT from Rust code, use the [hdt crate](https://crates.io/crates/hdt) directly with its `nt` feature:
+`Hdt::convert_nt` or `Hdt::read_nt` for N-Triples files, and `Hdt::from_triples` for triples already in memory.
 
 ## License
 
