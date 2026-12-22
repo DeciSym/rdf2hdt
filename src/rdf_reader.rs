@@ -368,6 +368,18 @@ _:b0 <urn:x:bnode> "x" .
             want,
             "hdt N-Triples reader"
         );
+
+        // End to end, as the CLI writes them: `.nt` goes through `hdt`'s
+        // index-free `convert_nt`, `.ttl` (N-Triples is valid Turtle) through
+        // oxrdfio + `from_triples`. Both files must read back as `want`.
+        let ttl = tmp.path().join("escapes.ttl");
+        std::fs::copy(&nt, &ttl)?;
+        for input in [&nt, &ttl] {
+            let out = PathBuf::from(format!("{}.hdt", input.display()));
+            crate::builder::build_hdt(&[input], &out)?;
+            let written = hdt::Hdt::read(BufReader::new(File::open(&out)?))?;
+            assert_eq!(sorted_triples(&written), want, "{}", input.display());
+        }
         Ok(())
     }
 
