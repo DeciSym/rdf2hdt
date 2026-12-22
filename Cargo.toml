@@ -7,6 +7,7 @@ license = "BSD-3-Clause"
 description = "Library for converting a RDF data to HDT"
 repository = "https://github.com/DeciSym/rdf2hdt"
 readme = "README.md"
+exclude = ["tests/resources/rdf-tests"]
 keywords = ["hdt", "rdf", "semantic-web", "converter", "parser"]
 categories = ["command-line-utilities", "encoding", "parser-implementations", "science", "web-programming"]
 
