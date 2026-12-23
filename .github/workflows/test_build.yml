@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: '0 0 * * SAT'
   push:
+  workflow_dispatch: # start the checks by hand, e.g. after re-enabling this workflow
 
 env:
   CARGO_TERM_COLOR: always
