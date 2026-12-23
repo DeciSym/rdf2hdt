@@ -5,6 +5,7 @@ use crate::builder::Error;
 use bzip2::bufread::MultiBzDecoder;
 use flate2::bufread::MultiGzDecoder;
 use log::{debug, error, warn};
+use oxrdf::vocab::xsd;
 use oxrdfio::{RdfFormat, RdfParseError, RdfParser, ReaderQuadParser};
 use std::fs::File;
 use std::io::Write;
@@ -72,8 +73,7 @@ fn rdf_format_from_path(file: &Path) -> io::Result<RdfFormat> {
 /// `from_triples` takes `Item = [S; 3]`, not `Result`, so the first parse error
 /// is stashed by the adapter (which then ends the stream) and returned here once
 /// `from_triples` has unwound the iterator. This preserves oxrdfio's detailed
-/// syntax diagnostics — note `hdt`'s own N-Triples reader would instead panic on
-/// malformed input.
+/// syntax diagnostics in [`Error::Parse`].
 pub(crate) fn convert_to_hdt<P: AsRef<Path>>(file_paths: &[P]) -> Result<hdt::Hdt, Error> {
     // Header dataset IRI: a deterministic file:// URI from the first input
     // (the old path labelled it with a random temp-file path).
@@ -188,16 +188,32 @@ fn parse_error(file: &Path, e: RdfParseError) -> Error {
 }
 
 /// Render an oxrdf term in the HDT dictionary string form expected by
-/// [`hdt::Hdt::from_triples`]: bare IRIs (no angle brackets), literals keeping
-/// their quotes / language tag / `^^<datatype>`, and blank nodes as `_:id`. This
-/// is exactly the form `hdt`'s N-Triples reader derives internally (and that
-/// `Hdt::triples_all` returns), so the resulting HDT is identical to the old
-/// serialize-and-reparse path.
+/// [`hdt::Hdt::from_triples`]: bare IRIs (no angle brackets), blank nodes as
+/// `_:id`, and literals as their *decoded* value in quotes followed by the
+/// language tag or `^^<datatype>` (a simple `xsd:string` literal gets neither).
+///
+/// The value is deliberately not escaped: escapes are N-Triples/Turtle syntax,
+/// not part of the value, and `hdt` escapes once on serialization (hdt#131).
+/// This mirrors the form `hdt`'s own N-Triples reader stores, so an all-`.nt`
+/// conversion (which `build_hdt` hands straight to `hdt`) and any other syntax
+/// parsed here produce identical dictionaries.
 fn term_string(t: oxrdf::Term) -> String {
     match t {
         oxrdf::Term::NamedNode(n) => n.into_string(),
         oxrdf::Term::BlankNode(b) => b.to_string(),
-        oxrdf::Term::Literal(l) => l.to_string(),
+        oxrdf::Term::Literal(l) => {
+            let value = l.value();
+            match l.language() {
+                Some(language) => format!("\"{value}\"@{language}"),
+                None if l.datatype() == xsd::STRING => format!("\"{value}\""),
+                None => format!("\"{value}\"^^<{}>", l.datatype().as_str()),
+            }
+        }
+        // RDF 1.2 triple terms exist only if something else enables oxrdf's
+        // `rdf-12` feature; HDT cannot store them, but this keeps the match
+        // exhaustive under feature unification, as `hdt` itself does.
+        #[allow(unreachable_patterns)]
+        other => other.to_string(),
     }
 }
 
@@ -295,6 +311,125 @@ mod tests {
         )?;
         assert_eq!(count_via_convert(&owl_path), 1);
         Ok(())
+    }
+
+    fn sorted_triples(hdt: &hdt::Hdt) -> Vec<[String; 3]> {
+        let mut triples: Vec<[String; 3]> = hdt
+            .triples_all()
+            .map(|t| t.map(|term| term.to_string()))
+            .collect();
+        triples.sort();
+        triples
+    }
+
+    /// Literal escapes are N-Triples/Turtle syntax, not part of the value, so the
+    /// dictionary must hold the decoded value. Both the oxrdfio path used for
+    /// non-N-Triples inputs and `hdt`'s own reader used for all-`.nt` inputs must
+    /// produce exactly these strings, or the same graph would yield different
+    /// HDTs depending on its input syntax (and serializing it would escape twice).
+    #[test]
+    fn literal_escapes_are_decoded() -> Result<(), Error> {
+        let tmp = tempfile::tempdir()?;
+        let nt = tmp.path().join("escapes.nt");
+        std::fs::write(
+            &nt,
+            r#"<urn:x:s> <urn:x:tab> "tab\there" .
+<urn:x:s> <urn:x:newline> "line\nbreak"@en .
+<urn:x:s> <urn:x:cr> "carriage\rreturn" .
+<urn:x:s> <urn:x:quote> "say \"hi\""^^<http://www.w3.org/2001/XMLSchema#string> .
+<urn:x:s> <urn:x:backslash> "back\\slash"^^<urn:x:dt> .
+<urn:x:s> <urn:x:unicode> "caf\u00E9 \U0001F600" .
+<urn:x:s> <urn:x:iri> <urn:x:o\u00E9> .
+<urn:x:s> <urn:x:nul> "a\u0000b" .
+_:b0 <urn:x:bnode> "x" .
+"#,
+        )?;
+        // Sorted; the NUL triple is absent because HDT dictionaries cannot store U+0000.
+        let want: Vec<[String; 3]> = [
+            ["_:b0", "urn:x:bnode", "\"x\""],
+            ["urn:x:s", "urn:x:backslash", "\"back\\slash\"^^<urn:x:dt>"],
+            ["urn:x:s", "urn:x:cr", "\"carriage\rreturn\""],
+            ["urn:x:s", "urn:x:iri", "urn:x:oé"],
+            ["urn:x:s", "urn:x:newline", "\"line\nbreak\"@en"],
+            ["urn:x:s", "urn:x:quote", "\"say \"hi\"\""],
+            ["urn:x:s", "urn:x:tab", "\"tab\there\""],
+            ["urn:x:s", "urn:x:unicode", "\"café 😀\""],
+        ]
+        .map(|t| t.map(str::to_owned))
+        .into();
+
+        assert_eq!(
+            sorted_triples(&convert_to_hdt(&[&nt])?),
+            want,
+            "oxrdfio path"
+        );
+        assert_eq!(
+            sorted_triples(&hdt::Hdt::read_nt(&nt)?),
+            want,
+            "hdt N-Triples reader"
+        );
+
+        // End to end, as the CLI writes them: `.nt` goes through `hdt`'s
+        // index-free `convert_nt`, `.ttl` (N-Triples is valid Turtle) through
+        // oxrdfio + `from_triples`. Both files must read back as `want`.
+        let ttl = tmp.path().join("escapes.ttl");
+        std::fs::copy(&nt, &ttl)?;
+        for input in [&nt, &ttl] {
+            let out = PathBuf::from(format!("{}.hdt", input.display()));
+            crate::builder::build_hdt(&[input], &out)?;
+            let written = hdt::Hdt::read(BufReader::new(File::open(&out)?))?;
+            assert_eq!(sorted_triples(&written), want, "{}", input.display());
+        }
+        Ok(())
+    }
+
+    /// Every N-Triples file in the W3C RDF test suites must convert to the same
+    /// triples through oxrdfio + [`term_string`] as through `hdt`'s own N-Triples
+    /// reader, so a `.nt` input and the same file compressed (or mixed with other
+    /// syntaxes) cannot yield different HDTs. Files both readers reject are
+    /// negative syntax tests; a file only one of them accepts is a failure.
+    #[test]
+    fn w3c_ntriples_match_hdt_reader() {
+        let mut checked = 0;
+        let mut failures = Vec::new();
+        for version in ["rdf11", "rdf12"] {
+            let dir = format!("tests/resources/rdf-tests/rdf/{version}/rdf-n-triples");
+            assert!(
+                Path::new(&dir).exists(),
+                "{dir} not found — run `git submodule update --init` to fetch rdf-tests"
+            );
+            for entry in walkdir::WalkDir::new(&dir)
+                .into_iter()
+                .filter_map(Result::ok)
+            {
+                let path = entry.path();
+                if path.extension().is_none_or(|e| e != "nt") {
+                    continue;
+                }
+                match (hdt::Hdt::read_nt(path), convert_to_hdt(&[path])) {
+                    (Ok(from_hdt), Ok(from_oxrdfio)) => {
+                        checked += 1;
+                        if sorted_triples(&from_hdt) != sorted_triples(&from_oxrdfio) {
+                            failures.push(format!("{}: triples differ", path.display()));
+                        }
+                    }
+                    (Err(_), Err(_)) => {}
+                    (from_hdt, from_oxrdfio) => failures.push(format!(
+                        "{}: hdt reader ok={}, oxrdfio ok={}",
+                        path.display(),
+                        from_hdt.is_ok(),
+                        from_oxrdfio.is_ok()
+                    )),
+                }
+            }
+        }
+        assert!(checked > 0, "no N-Triples files were converted");
+        assert!(
+            failures.is_empty(),
+            "{} N-Triples file(s) convert differently:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 
     /// A syntactically invalid file must surface a parse error rather than panic,

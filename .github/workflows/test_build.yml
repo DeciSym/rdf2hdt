@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: '0 0 * * SAT'
   push:
+  workflow_dispatch: # start the checks by hand, e.g. after re-enabling this workflow
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,6 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+      with:
+        submodules: true # W3C rdf-tests suite used by the conversion tests
     - uses: actions-rust-lang/setup-rust-toolchain@v1
       with:
         toolchain: ${{ github.event.schedule == '' && 'stable' || 'nightly' }}
